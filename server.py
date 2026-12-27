@@ -84,7 +84,7 @@ def langof(s):
  return "ta" if re.search(r"[\u0B80-\u0BFF]",s) else "hi" if re.search(r"[\u0900-\u097F]",s) else "hinglish" if any(x in s for x in ["hai","nahi","kal","bhej","chahiye"]) else "en"
 def new_state(reason,language):
  r=str(reason).upper();flow="address" if any(x in r for x in ["ADDRESS","PINCODE"]) else "prepaid" if "PAYMENT" in r else "refuse" if any(x in r for x in ["REFUS","NOT_ORDERED"]) else "reattempt"
- return {"flow":flow,"lang":language if language in LANG else "en","step":"initial","outcome":{}}
+ return {"flow":flow,"lang":language if language in LANG else "en","step":flow if flow in {"address","prepaid"} else "initial","outcome":{}}
 def respond(st,text):
  t=text.strip();u=t.upper();m=LANG[st["lang"]]
  if u in {"STOP","UNSUBSCRIBE","CANCEL"}:st["step"]="closed";return m["stop"],"opt_out",{}
@@ -163,6 +163,15 @@ async def handle(cid,text):
  return {"messages":[{"text":out}]}
 @app.get("/health")
 async def health():return {"status":"ok"}
+@app.post("/api/conversations/{awb}/start")
+async def ops_start(awb:str):
+ with db() as c: row=c.execute("SELECT payload FROM shipments WHERE awb=?",(awb,)).fetchone()
+ if not row: raise HTTPException(404,"Shipment not found. Run POST /api/ndr/sync first.")
+ raw=json.loads(row["payload"]); sh=raw.get("shipment",raw); ndr=sh.get("ndr") or sh.get("latest_ndr") or raw.get("ndr") or raw
+ cust=sh.get("customer") or raw.get("customer") or {}
+ reason=ndr.get("reason_code") or sh.get("reason_code") or raw.get("reason_code")
+ if not reason: raise HTTPException(422,"Shipment has no NDR reason code")
+ return await begin(awb,reason,ndr.get("language") or cust.get("preferred_language") or "en")
 @app.post("/api/eval/conversations")
 async def eval_start(p:Start):
  if not EVAL:raise HTTPException(404,"Not found")
